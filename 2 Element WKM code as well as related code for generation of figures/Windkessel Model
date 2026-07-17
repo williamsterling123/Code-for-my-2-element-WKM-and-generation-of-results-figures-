@@ -1,0 +1,238 @@
+import os
+import csv
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from scipy.optimize import fsolve
+
+try:
+    from tqdm import tqdm
+except ImportError:
+    def tqdm(x, **kwargs):
+        return x
+
+
+dt = 0.01
+SWEEP_TAIL = 5.0
+SWEEP_DURATION = 20.0
+WARMUP = 10.0
+PLOT_DURATION = 200.0
+ZOOM_DURATION = 10.0
+SWEEP_N = 20
+
+def cardiac_flow(t: float) -> float:
+    """Simulated aortic flow."""
+    tc = t % 1.0
+    return 400.0 * np.sin(np.pi * tc / 0.3) if tc < 0.3 else 0.0
+
+def _verify_stroke_volume():
+    pass
+
+
+OUT_DIR = os.path.join(os.getcwd(), "function outputs")
+os.makedirs(OUT_DIR, exist_ok=True)
+
+def simulate(R: float, C: float, total_time: float, P0: float = 90.0) -> np.ndarray:
+    """
+    Parameters
+    ----------
+    R : peripheral resistance (mmHg·s/mL)
+    C : arterial compliance (mL/mmHg)
+    total_time : simulation length (s)
+    P0 : initial pressure (mmHg)
+
+    Returns
+    -------
+    P : pressure array of length int(total_time/dt)
+    """
+    n = int(total_time / dt)
+    P = np.empty(n, dtype=np.float64)
+    P[0] = P0
+    decay = np.exp(-dt / (R * C))
+    drive = R * (1.0 - decay)
+
+    for i in range(n - 1):
+        P[i + 1] = P[i] * decay + drive * cardiac_flow(i * dt)
+
+    return P
+
+def bp_metrics(P: np.ndarray) -> tuple:
+    """Return (SBP, DBP, PP, MAP) from a pressure array."""
+    sbp = float(P.max())
+    dbp = float(P.min())
+    pp = sbp - dbp
+    # standard 1/3 rule: MAP ≈ DBP + PP/3
+    map_ = dbp + pp / 3.0
+    return sbp, dbp, pp, map_
+
+def _tail(P: np.ndarray, seconds: float = SWEEP_TAIL) -> np.ndarray:
+    """Return the final `seconds` of a simulation array."""
+    return P[-int(seconds / dt):]
+
+def calibrate(sbp_target: float, dbp_target: float,
+              R_init: float = 1.3, C_init: float = 1.1) -> tuple:
+    """
+    Numerically solve for (R, C) such that the simulated steady-state
+    SBP and DBP match the supplied targets.
+
+    Returns
+    -------
+    R, C : floats (mmHg·s/mL, mL/mmHg)
+    """
+    def residuals(params):
+        R, C = params
+        if R < 0.05 or C < 0.05:
+            return [1e6, 1e6]
+        t = _tail(simulate(R, C, SWEEP_DURATION))
+        sbp, dbp, _, _ = bp_metrics(t)
+        return [sbp - sbp_target, dbp - dbp_target]
+
+    R, C = fsolve(residuals, [R_init, C_init], full_output=False)
+    return float(R), float(C)
+
+print("Calibrating parameters...\n")
+_verify_stroke_volume()
+
+R0, C0 = calibrate(sbp_target=120.0, dbp_target=80.0, R_init=1.42, C_init=1.13)
+R_h, C_h = calibrate(sbp_target=145.0, dbp_target=95.0, R_init=1.7, C_init=0.9)
+
+print(f"\n Normotensive : R = {R0:.5f} mmHg·s/mL, C = {C0:.5f} mL/mmHg")
+print(f" Hypertensive : R = {R_h:.5f} mmHg·s/mL, C = {C_h:.5f} mL/mmHg")
+print(f" Parameter shifts: ΔR = {100*(R_h/R0-1):+.1f}%, ΔC = {100*(C_h/C0-1):+.1f}%")
+print(f" RC time constant — normal: {R0*C0:.4f} s, hyper: {R_h*C_h:.4f} s")
+
+normal = simulate(R0, C0, WARMUP + PLOT_DURATION)
+hyper = simulate(R_h, C_h, WARMUP + PLOT_DURATION)
+
+plot_n = int(PLOT_DURATION / dt)
+zoom_n = int(ZOOM_DURATION / dt)
+
+t_200 = np.linspace(0, PLOT_DURATION, plot_n)
+t_zoom = np.linspace(0, ZOOM_DURATION, zoom_n)
+
+normal_200, hyper_200 = normal[-plot_n:], hyper[-plot_n:]
+normal_zoom, hyper_zoom = normal[-zoom_n:], hyper[-zoom_n:]
+
+sbp_n, dbp_n, pp_n, map_n = bp_metrics(normal_zoom)
+sbp_h, dbp_h, pp_h, map_h = bp_metrics(hyper_zoom)
+
+print("\nFinal BP summary (emergent from simulation — no rescaling):")
+print(f" {'Condition':<16} {'SBP':>6} {'DBP':>6} {'PP':>6} {'MAP':>7}")
+print(f" {'─'*43}")
+print(f" {'Normotensive':<16} {sbp_n:>6.1f} {dbp_n:>6.1f} {pp_n:>6.1f} {map_n:>7.1f}")
+print(f" {'Hypertensive':<16} {sbp_h:>6.1f} {dbp_h:>6.1f} {pp_h:>6.1f} {map_h:>7.1f}")
+print(f"\n NICE normal (<=120/<=80): {'PASS' if sbp_n <= 120 and dbp_n <= 80 else 'FAIL'}")
+print(f" NICE hypertension (≥140/≥90): {'PASS' if sbp_h >= 140 and dbp_h >= 90 else 'FAIL'}")
+
+COL_NORM = "#4292c6" # blue
+COL_HYPER = "#cb181d" # red
+
+stride = int(0.1 / dt) # one point every 0.1 s
+
+fig, ax = plt.subplots(figsize=(14, 5))
+ax.plot(t_200[::stride], normal_200[::stride],
+        label=f"Normotensive ({sbp_n:.0f}/{dbp_n:.0f} mmHg)",
+        color=COL_NORM, linewidth=1.0)
+ax.plot(t_200[::stride], hyper_200[::stride],
+        label=f"Hypertensive ({sbp_h:.0f}/{dbp_h:.0f} mmHg)",
+        color=COL_HYPER, linewidth=1.0)
+ax.set_xlabel("Time (s)", fontsize=11)
+ax.set_ylabel("Arterial pressure (mmHg)", fontsize=11)
+ax.set_title("Two-Element Windkessel: 200-Second Pressure Overview", fontsize=12)
+ax.legend(fontsize=10)
+ax.grid(alpha=0.25)
+fig.tight_layout()
+fig.savefig(os.path.join(OUT_DIR, "fig1_200s_overview.png"), dpi=300)
+plt.close(fig)
+
+fig, ax = plt.subplots(figsize=(14, 5))
+ax.plot(t_zoom, normal_zoom,
+        label=f"Normotensive ({sbp_n:.0f}/{dbp_n:.0f} mmHg)",
+        color=COL_NORM, linewidth=1.8)
+ax.plot(t_zoom, hyper_zoom,
+        label=f"Hypertensive ({sbp_h:.0f}/{dbp_h:.0f} mmHg)",
+        color=COL_HYPER, linewidth=1.8)
+ax.set_xlabel("Time (s)", fontsize=11)
+ax.set_ylabel("Arterial pressure (mmHg)", fontsize=11)
+ax.set_title("Two-Element Windkessel: Steady-State Waveform (10 s)", fontsize=12)
+ax.legend(fontsize=10)
+ax.grid(alpha=0.25)
+peak_idx = int(np.argmax(normal_zoom))
+ax.annotate(f"SBP {sbp_n:.0f} mmHg",
+            xy=(t_zoom[peak_idx], sbp_n),
+            xytext=(t_zoom[peak_idx] + 0.3, sbp_n + 3),
+            arrowprops=dict(arrowstyle="->", color=COL_NORM),
+            fontsize=9, color=COL_NORM)
+
+fig.tight_layout()
+fig.savefig(os.path.join(OUT_DIR, "fig2_zoomed_waveform.png"), dpi=300)
+plt.close(fig)
+
+R_grid = np.linspace(R0 * 0.70, R0 * 1.60, SWEEP_N)
+C_grid = np.linspace(C0 * 0.50, C0 * 1.30, SWEEP_N)
+
+sbp_grid = np.zeros((SWEEP_N, SWEEP_N))
+pp_grid = np.zeros((SWEEP_N, SWEEP_N))
+dataset = []
+
+print(f"\nRunning {SWEEP_N * SWEEP_N} simulations for sensitivity sweep...")
+
+for i, R in enumerate(tqdm(R_grid)):
+    for j, C in enumerate(C_grid):
+        P = simulate(R, C, SWEEP_DURATION)
+        t = _tail(P)
+        sbp, dbp, pp, map_ = bp_metrics(t)
+        sbp_grid[i, j] = sbp
+        pp_grid[i, j] = pp
+        dataset.append([R, C, round(sbp, 2), round(dbp, 2), round(pp, 2), round(map_, 2)])
+
+csv_path = os.path.join(OUT_DIR, "windkessel_RC_sweep.csv")
+with open(csv_path, "w", newline="") as f:
+    writer = csv.writer(f)
+    writer.writerow(["R_mmHgs_per_mL", "C_mL_per_mmHg", "SBP", "DBP", "PulsePressure", "MAP"])
+    writer.writerows(dataset)
+print(f" Sweep CSV saved: {csv_path}")
+
+
+extent = [C_grid.min(), C_grid.max(), R_grid.min(), R_grid.max()]
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+
+for ax, grid, title, cmap, cbarlabel in [
+    (axes[0], sbp_grid, "Simulated SBP (mmHg)", "coolwarm", "SBP (mmHg)"),
+    (axes[1], pp_grid, "Simulated Pulse Pressure (mmHg)", "PuOr", "PP (mmHg)"),
+]:
+    im = ax.imshow(grid, origin="lower", aspect="auto",
+                   extent=extent, cmap=cmap)
+    plt.colorbar(im, ax=ax, label=cbarlabel)
+
+  
+    ax.scatter([C0], [R0], color="black", marker="o", s=60,
+               label=f"Normotensive ({sbp_n:.0f}/{dbp_n:.0f})", zorder=5)
+    ax.scatter([C_h], [R_h], color="white", marker="x", s=80, linewidths=2,
+               label=f"Hypertensive ({sbp_h:.0f}/{dbp_h:.0f})", zorder=5)
+
+   
+    if "SBP" in cbarlabel:
+        ax.contour(np.linspace(C_grid.min(), C_grid.max(), SWEEP_N),
+                   np.linspace(R_grid.min(), R_grid.max(), SWEEP_N),
+                   grid, levels=[140], colors=["yellow"],
+                   linewidths=1.5, linestyles="--")
+        ax.clabel(ax.contour(
+            np.linspace(C_grid.min(), C_grid.max(), SWEEP_N),
+            np.linspace(R_grid.min(), R_grid.max(), SWEEP_N),
+            grid, levels=[140], colors=["yellow"], linewidths=0),
+            fmt={140: "SBP=140"}, fontsize=8, inline=True)
+
+    ax.set_xlabel("Compliance C (mL/mmHg)", fontsize=10)
+    ax.set_ylabel("Resistance R (mmHg·s/mL)", fontsize=10)
+    ax.set_title(title, fontsize=10)
+    ax.legend(fontsize=8, loc="upper right")
+
+fig.suptitle("Two-Element Windkessel: Parameter Sensitivity", fontsize=12)
+fig.tight_layout()
+fig.savefig(os.path.join(OUT_DIR, "fig3_sensitivity_heatmap.png"), dpi=300)
+plt.close(fig)
+
+print(f"\nAll outputs written to: {OUT_DIR}")

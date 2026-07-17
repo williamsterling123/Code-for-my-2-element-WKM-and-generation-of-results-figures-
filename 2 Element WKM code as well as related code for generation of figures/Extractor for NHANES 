@@ -1,0 +1,43 @@
+import pandas as pd
+
+
+input_file = "/Users/neelbongale/Desktop/Summer Research Project/NHANES 2021-2023.txt"
+
+
+df = pd.read_csv(input_file, sep="\t")
+
+
+df["SBP"] = df[["SysBP1", "SysBP2", "SysBP3"]].mean(axis=1)
+
+
+df["DBP"] = df[["DiaBP1", "DiaBP2", "DiaBP3"]].mean(axis=1)
+
+
+bp_df = df[["SBP", "DBP"]].dropna()
+
+
+bp_df.to_csv(
+    "/Users/neelbongale/Desktop/Summer Research Project/NHANES_Average_BP.csv",
+    index=False
+)
+
+
+hypertensive = bp_df[(bp_df["SBP"] >= 140) | (bp_df["DBP"] >= 90)]
+
+normotensive = bp_df[(bp_df["SBP"] < 140) & (bp_df["DBP"] < 90)]
+
+
+hypertensive.to_csv(
+    "/Users/neelbongale/Desktop/Summer Research Project/NHANES_Hypertensive.csv",
+    index=False
+)
+
+normotensive.to_csv(
+    "/Users/neelbongale/Desktop/Summer Research Project/NHANES_Normotensive.csv",
+    index=False
+)
+
+print("Finished!")
+print(f"Total participants: {len(bp_df)}")
+print(f"Hypertensive: {len(hypertensive)}")
+print(f"Normotensive: {len(normotensive)}")

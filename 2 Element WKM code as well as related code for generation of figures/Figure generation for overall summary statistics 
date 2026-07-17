@@ -1,0 +1,130 @@
+import pandas as pd
+import matplotlib.pyplot as plt
+
+
+
+norm_sim = pd.read_csv(
+    "/Users/neelbongale/Desktop/Summer Research Project/function outputs/Simulated BP values FINAL /Normotensive Simulated BP values.csv"
+)
+
+norm_nhanes = pd.read_csv(
+    "/Users/neelbongale/Desktop/Summer Research Project/function outputs/NHANES BP values FINAL /NHANES_Normotensive.csv"
+)
+
+hyper_sim = pd.read_csv(
+    "/Users/neelbongale/Desktop/Summer Research Project/function outputs/Simulated BP values FINAL /Hypertensive simulated BP values.csv"
+)
+
+hyper_nhanes = pd.read_csv(
+    "/Users/neelbongale/Desktop/Summer Research Project/function outputs/NHANES BP values FINAL /NHANES_Hypertensive.csv"
+)
+
+
+
+norm_sim = norm_sim.sample(150, random_state=42)
+norm_nhanes = norm_nhanes.sample(150, random_state=42)
+
+hyper_sim = hyper_sim.sample(150, random_state=42)
+hyper_nhanes = hyper_nhanes.sample(150, random_state=42)
+
+
+
+fig, axes = plt.subplots(
+    2,
+    2,
+    figsize=(12,10)
+)
+
+
+def make_boxplot(ax, sim, clinical, variable, title):
+
+    data = [
+        sim[variable].dropna(),
+        clinical[variable].dropna()
+    ]
+
+    ax.boxplot(
+        data,
+        labels=[
+            "Windkessel",
+            "NHANES"
+        ],
+        showmeans=True
+    )
+
+    ax.set_title(title)
+
+    ax.set_ylabel(
+        "Blood Pressure (mmHg)"
+    )
+
+    ax.grid(
+        axis="y",
+        alpha=0.3
+    )
+
+
+
+make_boxplot(
+    axes[0,0],
+    norm_sim,
+    norm_nhanes,
+    "SBP",
+    "Normotensive SBP"
+)
+
+
+make_boxplot(
+    axes[0,1],
+    hyper_sim,
+    hyper_nhanes,
+    "SBP",
+    "Hypertensive SBP"
+)
+
+
+make_boxplot(
+    axes[1,0],
+    norm_sim,
+    norm_nhanes,
+    "DBP",
+    "Normotensive DBP"
+)
+
+
+make_boxplot(
+    axes[1,1],
+    hyper_sim,
+    hyper_nhanes,
+    "DBP",
+    "Hypertensive DBP"
+)
+
+
+
+
+
+fig.suptitle(
+    "Windkessel Simulation vs NHANES Blood Pressure Comparison\n(n = 150 per group)",
+    fontsize=16
+)
+
+
+plt.tight_layout()
+
+
+output = "/Users/neelbongale/Desktop/Summer Research Project/BP_boxplot_comparison.png"
+
+
+plt.savefig(
+    output,
+    dpi=300,
+    bbox_inches="tight"
+)
+
+
+plt.show()
+
+
+print("Saved figure:")
+print(output)

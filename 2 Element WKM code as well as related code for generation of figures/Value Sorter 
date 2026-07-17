@@ -1,0 +1,18 @@
+import pandas as pd
+
+# Full path to the CSV created previously
+input_file = "/Users/neelbongale/Desktop/Summer Research Project/function outputs/SBP_DBP_401_values.csv"
+
+# Load the CSV
+df = pd.read_csv(input_file)
+
+# Split into hypertensive and normotensive
+hyper = df[(df["SBP"] >= 140) | (df["DBP"] >= 90)]
+normal = df[(df["SBP"] < 140) & (df["DBP"] < 90)]
+
+# Save both files
+hyper.to_csv("/Users/neelbongale/Desktop/Summer Research Project/function outputs/Hypertensive_BP.csv", index=False)
+normal.to_csv("/Users/neelbongale/Desktop/Summer Research Project/function outputs/Normotensive_BP.csv", index=False)
+
+print(f"Hypertensive: {len(hyper)}")
+print(f"Normotensive: {len(normal)}")
